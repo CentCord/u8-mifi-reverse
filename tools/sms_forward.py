@@ -21,7 +21,7 @@
 
 首次启动会把"当前已存在的短信"标记为已读，不会补发历史。
 """
-import argparse, json, os, subprocess, sys, time, hashlib, urllib.request
+import argparse, json, os, subprocess, sys, time, hashlib, urllib.request, ssl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -66,10 +66,22 @@ def notify(title, body):
     except Exception:
         pass
 
+def _ssl_ctx():
+    """macOS 上 python.org 版 Python 常常没有根证书，优先用 certifi，缺失时退化为不校验。"""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
+
 def post_json(url, obj):
     data = json.dumps(obj, ensure_ascii=False).encode()
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=10, context=_ssl_ctx()) as r:
         return r.status
 
 def push_bark(target, title, body):
@@ -80,7 +92,7 @@ def push_bark(target, title, body):
         base = "https://api.day.app/" + base
     payload = json.dumps({"title": title, "body": body, "group": "U8", "sound": "ping"}).encode()
     req = urllib.request.Request(base, data=payload, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=10, context=_ssl_ctx()) as r:
         return r.status
 
 def push_ntfy(topic, title, body):
@@ -91,7 +103,7 @@ def push_ntfy(topic, title, body):
         url = "https://ntfy.sh/" + url
     data = (title + "\n" + body).encode()
     req = urllib.request.Request(url, data=data, headers={"Title": "U8 SMS", "Tags": "sms"})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=10, context=_ssl_ctx()) as r:
         return r.status
 
 def send_mail(cfg, subject, body):
@@ -115,6 +127,7 @@ def main():
     ap.add_argument("--ntfy", help="ntfy 主题或自建 URL")
     ap.add_argument("--notify", choices=["on", "off"])
     ap.add_argument("--once", action="store_true", help="只跑一轮（调试用）")
+    ap.add_argument("--test", action="store_true", help="发送一条测试推送后退出（不读设备）")
     args = ap.parse_args()
 
     cfg = {"interval": 30, "webhook": "", "notify": True}
@@ -129,6 +142,26 @@ def main():
     if args.bark: cfg["bark"] = args.bark
     if args.ntfy: cfg["ntfy"] = args.ntfy
     if args.notify: cfg["notify"] = (args.notify == "on")
+
+    if args.test:
+        title, body = "U8 测试推送", "这条通知来自 sms_forward.py --test，收到说明通道已通。"
+        if cfg["notify"]:
+            notify(title, body); log("macOS 通知：已发送")
+        if cfg.get("bark"):
+            try: push_bark(cfg["bark"], title, body); log("Bark：已发送")
+            except Exception as e: log(f"Bark 失败: {e}")
+        if cfg.get("ntfy"):
+            try: push_ntfy(cfg["ntfy"], title, body); log("ntfy：已发送")
+            except Exception as e: log(f"ntfy 失败: {e}")
+        if cfg["webhook"]:
+            try: post_json(cfg["webhook"], {"test": True, "text": body}); log("webhook：已发送")
+            except Exception as e: log(f"webhook 失败: {e}")
+        if cfg.get("smtp"):
+            try: send_mail(cfg["smtp"], title, body); log("邮件：已发送")
+            except Exception as e: log(f"邮件失败: {e}")
+        if not any([cfg["notify"], cfg.get("bark"), cfg.get("ntfy"), cfg["webhook"], cfg.get("smtp")]):
+            log("没有配置任何推送通道：用 --bark/--ntfy/--webhook 或 forward.json 的 smtp")
+        return
 
     seen = load_state()
     first = seen is None

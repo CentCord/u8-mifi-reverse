@@ -144,6 +144,16 @@ iPhone 邮件 App 配好同一个邮箱即可收到推送。QQ 邮箱要用「�
 
 也可以同时开多个通道（`bark` + `ntfy` + `smtp` + `webhook` 都支持并存）。
 
+配好后先自测通道（不用等真短信）：
+
+```bash
+python3 tools/sms_forward.py --bark 你的key --test
+```
+
+收到「U8 测试推送」就说明通了。macOS 上如果报 `CERTIFICATE_VERIFY_FAILED`，
+说明 Python 缺根证书（python.org 安装包的常见问题），脚本会自动优先用 `certifi`，
+没有则退化为不校验——生产环境建议 `pip install certifi`。
+
 ### 5.4 有自己服务器时
 
 三种部署方式：
