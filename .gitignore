@@ -1,0 +1,27 @@
+# 厂商固件与刷机包（不随仓库分发）
+*.bin
+*.zip
+*.7z
+FU8_*/
+web/
+crackimei/
+Driver/
+*.exe
+
+# 运行时产物 / 隐私数据
+*.log
+sms_log.jsonl
+forward_state.json
+auth_debug.log
+__pycache__/
+*.pyc
+
+# IDA 数据库
+*.i64
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+
+.DS_Store

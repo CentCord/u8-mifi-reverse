@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>U8 短信</title>
+<style>
+  :root{--blue:#0b63f6;--bg:#eef3fa;--card:#fff;--line:#e2e9f3;--muted:#7b8ba1}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:#16202e;font:15px/1.5 -apple-system,"PingFang SC",sans-serif}
+  header{background:linear-gradient(135deg,#0b63f6,#3f8cff);color:#fff;padding:16px 18px 14px}
+  header h1{margin:0;font-size:17px;font-weight:600}
+  header .sub{font-size:12px;opacity:.85;margin-top:3px}
+  .wrap{max-width:720px;margin:0 auto;padding:14px}
+  .card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 4px rgba(20,50,100,.08)}
+  .row{display:flex;gap:10px;align-items:center}
+  input,textarea,button{font:inherit}
+  input,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fbfdff;outline:none}
+  textarea{min-height:70px;resize:vertical}
+  button{padding:9px 16px;border:0;border-radius:10px;background:var(--blue);color:#fff;cursor:pointer}
+  button.ghost{background:#eaf1fe;color:var(--blue)}
+  button.danger{background:#fdecec;color:#d33}
+  button:active{opacity:.85}
+  .msg{border-bottom:1px solid var(--line);padding:12px 0}
+  .msg:last-child{border-bottom:0}
+  .msg .top{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted)}
+  .msg .from{color:#16202e;font-weight:600;font-size:14px}
+  .msg .body{margin:6px 0 8px;white-space:pre-wrap;word-break:break-all}
+  .empty{color:var(--muted);text-align:center;padding:26px 0;font-size:14px}
+  .hint{font-size:12px;color:var(--muted);margin-top:8px}
+  .bad{color:#d33}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#16202e;color:#fff;padding:10px 18px;border-radius:20px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;max-width:80%}
+  #toast.show{opacity:.95}
+</style>
+</head>
+<body>
+<header>
+  <h1>短信</h1>
+  <div class="sub" id="cap">读取中…</div>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong style="font-size:14px">收件箱</strong>
+      <button class="ghost" id="refresh">刷新</button>
+    </div>
+    <div id="list"><div class="empty">加载中…</div></div>
+    <div class="hint" id="hint"></div>
+  </div>
+
+  <div class="card">
+    <strong style="font-size:14px">发短信</strong>
+    <div style="margin-top:10px"><input id="to" placeholder="手机号，例如 13800138000" inputmode="tel"></div>
+    <div style="margin-top:10px"><textarea id="text" placeholder="短信内容（中文按 UCS2，单条 70 字）"></textarea></div>
+    <div class="row" style="margin-top:10px;justify-content:flex-end">
+      <button id="send" disabled style="opacity:.45">发送（固件不支持，见日志）</button>
+    </div>
+    <div class="hint">实测：本版固件的 AT+CMGS 会把调制解调器的 AT 任务卡死，Web 的 send 是空壳 —— 发送通道暂不可用，接收正常。</div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const toast = (m, bad) => {
+  const t = $("toast"); t.textContent = m;
+  t.style.background = bad ? "#b3261e" : "#16202e";
+  t.className = "show"; clearTimeout(t._t);
+  t._t = setTimeout(() => t.className = "", 2400);
+};
+
+function fmtTime(s) {
+  // 设备格式: 26:12:0114:36:22 GMT+8  ->  2026-12-01 14:36:22
+  const m = /^(\d{2}):(\d{2}):(\d{2})(\d{2}):(\d{2}):(\d{2})/.exec(s || "");
+  if (!m) return s || "";
+  return `20${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
+}
+
+function render(msgs) {
+  const box = $("list");
+  if (!msgs.length) {
+    box.innerHTML = '<div class="empty">收件箱是空的<br><span style="font-size:12px">给这张 SIM 发条短信试试</span></div>';
+    return;
+  }
+  box.innerHTML = msgs.map(m => `
+    <div class="msg">
+      <div class="top">
+        <span class="from">${esc(m.from || "未知")}</span>
+        <span>${esc(fmtTime(m.time))}</span>
+      </div>
+      <div class="body">${esc(m.text || "(无法解码)")}</div>
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <span class="hint" style="margin:0">#${esc(m.idx)} · ${esc(m.status || "")}${m.parts ? " · 拼接 " + m.parts + " 片" : ""}</span>
+        <button class="danger" data-del="${esc(m.idx)}">删除</button>
+      </div>
+    </div>`).join("");
+  box.querySelectorAll("[data-del]").forEach(b => b.onclick = () => del(b.dataset.del));
+}
+
+async function load() {
+  $("list").innerHTML = '<div class="empty">读取中…</div>';
+  try {
+    const r = await fetch("/api/sms/list", { cache: "no-store" });
+    const j = await r.json();
+    if (!j.ok) { $("list").innerHTML = `<div class="empty bad">读取失败：${esc(j.error)}</div>`; return; }
+    $("cap").textContent = `${j.messages.length} 条短信 · 通过 AT 通道读取`;
+    render(j.messages);
+    $("hint").textContent = j.messages.length ? "" : "设备返回成功但列表为空。";
+  } catch (e) {
+    $("list").innerHTML = `<div class="empty bad">请求失败：${esc(e)}</div>`;
+  }
+}
+
+async function del(idx) {
+  if (!confirm("删除这条短信？(AT+CMGD=" + idx + ")")) return;
+  try {
+    const r = await fetch("/api/sms/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idx: Number(idx) })
+    });
+    const j = await r.json();
+    toast(j.ok ? "已删除" : ("删除失败：" + (j.error || j.raw || "")), !j.ok);
+    if (j.ok) setTimeout(load, 700);
+  } catch (e) { toast("删除失败：" + e, true); }
+}
+
+$("refresh").onclick = load;
+$("send").onclick = async () => {
+  const to = $("to").value.trim(), text = $("text").value.trim();
+  if (!to || !text) return toast("号码和内容都要填", true);
+  if (!confirm(`确认发送给 ${to}？`)) return;
+  $("send").disabled = true;
+  try {
+    const r = await fetch("/api/sms/send", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to, text })
+    });
+    const j = await r.json();
+    toast(j.ok ? "发送成功" : ("发送失败：" + (j.error || j.raw || "")), !j.ok);
+    if (j.ok) { $("text").value = ""; setTimeout(load, 2000); }
+  } catch (e) { toast("发送失败：" + e, true); }
+  finally { $("send").disabled = false; }
+};
+
+load();
+setInterval(load, 20000);
+</script>
+</body>
+</html>

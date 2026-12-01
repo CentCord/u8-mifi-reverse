@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh" id="htmlRoot">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>U8 调试台</title>
+<style>
+  :root{--blue:#0b63f6;--bg:#f2f5f9;--line:#dfe6f0}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:#1b2430;font:14px/1.55 -apple-system,"PingFang SC",sans-serif}
+  header{background:var(--blue);color:#fff;padding:14px 18px;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+  header small{opacity:.75;font-size:12px;font-weight:400}
+  .wrap{max-width:960px;margin:0 auto;padding:16px}
+  .card{background:#fff;border-radius:12px;padding:14px 16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(20,40,80,.08)}
+  .card h3{margin:0 0 10px;font-size:13px;color:#5a6b80;font-weight:600;letter-spacing:.02em}
+  label{display:block;font-size:12px;color:#6b7c92;margin:8px 0 3px}
+  input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fbfcfe}
+  textarea{font-family:ui-monospace,Menlo,monospace;font-size:12px;min-height:88px}
+  .row{display:flex;gap:10px}
+  .row>*{flex:1;min-width:0}
+  button{padding:8px 14px;border:0;border-radius:8px;background:var(--blue);color:#fff;font:inherit;cursor:pointer;margin:10px 8px 0 0}
+  button.sec{background:#e9effd;color:var(--blue)}
+  button:active{transform:translateY(1px)}
+  pre{background:#0e1520;color:#c9e2ff;padding:12px;border-radius:10px;overflow:auto;max-height:380px;font-size:12px;white-space:pre-wrap;word-break:break-all;margin:0}
+  .state{font-size:12px;color:#6b7c92;margin-left:8px}
+  .ok{color:#12a150}.bad{color:#d33}
+</style>
+</head>
+<body>
+<header>
+  <span>U8 调试台</span>
+  <small>本机页面 → 经代理直连 192.168.0.1</small>
+</header>
+<div class="wrap">
+
+  <div class="card">
+    <h3>登录凭据</h3>
+    <div class="row">
+      <div><label>用户名</label><input id="user" value="admin" autocomplete="username"></div>
+      <div><label>密码</label><input id="pass" type="password" value="admin" autocomplete="current-password"></div>
+    </div>
+    <button onclick="saveCred()">保存并登录</button><span id="credState" class="state"></span>
+  </div>
+
+  <div class="card">
+    <h3>模块请求（POST /xml_action.cgi?method=get|set&amp;module=duster&amp;file=…）</h3>
+    <div class="row">
+      <div><label>模块 file=</label><input id="file" value="message"></div>
+      <div><label>方法</label><select id="method"><option value="get">get</option><option value="set">set（POST）</option></select></div>
+    </div>
+    <label>请求体（set 时使用，必须以 &lt;?xml …?&gt; 声明开头，否则设备报 CGI parse error）</label>
+    <textarea id="body">&lt;?xml version="1.0" encoding="US-ASCII" ?&gt;
+&lt;RGW&gt;&lt;message&gt;&lt;get_message&gt;&lt;page_number&gt;1&lt;/page_number&gt;&lt;mem_store&gt;SM&lt;/mem_store&gt;&lt;/get_message&gt;&lt;/message&gt;&lt;/RGW&gt;</textarea>
+    <button onclick="doReq()">发送</button>
+    <button class="sec" onclick="quickSms()">读短信列表</button>
+    <button class="sec" onclick="quick('wan')">读 WAN 状态</button>
+    <button class="sec" onclick="quick('device_management')">读已连设备</button>
+    <button class="sec" onclick="quick('control_telnet')">读 telnet 开关</button>
+  </div>
+
+  <div class="card">
+    <h3>响应 <span id="meta" class="state"></span></h3>
+    <pre id="out">就绪。设备需已连上（http://192.168.0.1 能打开即算在线）。</pre>
+  </div>
+</div>
+
+<script type="module">
+import { setCred, getFile, setFile } from "./u8api.js";
+
+const $ = id => document.getElementById(id);
+const out = $("out"), meta = $("meta");
+
+function show(o) {
+  meta.textContent = o.status ? ("HTTP " + o.status + " · " + (o.text || "").length + " 字节") : "";
+  meta.className = "state " + (o.ok === false ? "bad" : "ok");
+  out.textContent = (o.text || "").trim() || "(空响应)";
+}
+
+const saved = JSON.parse(localStorage.getItem("u8cred") || "null");
+if (saved) { $("user").value = saved.user; $("pass").value = saved.pass; }
+
+window.saveCred = async () => {
+  const u = $("user").value.trim() || "admin", p = $("pass").value;
+  localStorage.setItem("u8cred", JSON.stringify({ user: u, pass: p }));
+  setCred(u, p);
+  $("credState").textContent = "已保存，正在验证…";
+  try { const r = await getFile("lan"); 
+        $("credState").textContent = r.text.startsWith("<RGW") ? "登录成功 ✓" : "登录失败";
+        $("credState").className = "state " + (r.text.startsWith("<RGW") ? "ok" : "bad");
+        show(r); }
+  catch (e) { $("credState").textContent = "错误：" + e; $("credState").className = "state bad"; }
+};
+
+window.doReq = async () => {
+  const f = $("file").value.trim(), m = $("method").value, b = $("body").value;
+  out.textContent = "请求中…";
+  try { show(m === "get" ? await getFile(f) : await setFile(f, b)); }
+  catch (e) { show({ ok: false, text: "请求失败：" + e }); }
+};
+
+const P = '<?xml version="1.0" encoding="US-ASCII" ?>\r\n';
+window.quick = async (f) => { $("file").value = f; try { show(await getFile(f)); } catch (e) { show({ ok: false, text: "" + e }); } };
+window.quickSms = async () => {
+  $("file").value = "message";
+  try {
+    const xml = P + '<RGW><message><get_message><page_number>1</page_number><mem_store>SM</mem_store></get_message></message></RGW>';
+    const w = await setFile("message", xml);
+    if (!w.text.startsWith("<RGW")) return show(w);
+    show({ status: w.status, text: prettify(w.text) });
+  } catch (e) { show({ ok: false, text: "" + e }); }
+};
+
+function prettify(xml) {
+  // 极简 XML 美化：只在标签之间换行缩进
+  let depth = 0, out = "";
+  xml.replace(/>\s*</g, "><").split(/(?=<)/).forEach(tok => {
+    if (/^<\//.test(tok)) depth--;
+    out += "\n" + "  ".repeat(Math.max(depth, 0)) + tok;
+    if (/^<[^/!?]/.test(tok) && !/\/>$/.test(tok)) depth++;
+  });
+  return out.trim();
+}
+
+if (saved) { setCred(saved.user, saved.pass); $("credState").textContent = "已载入保存的凭据"; }
+</script>
+</body>
+</html>
