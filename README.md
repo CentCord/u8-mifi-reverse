@@ -202,6 +202,10 @@ launchctl load ~/Library/LaunchAgents/com.u8.smsforward.plist
 - 仓库不包含厂商固件、刷机工具、Web 资源等受版权保护的内容；
   分析结论中对厂商文件的引用仅为技术说明。
 
-## 8. License
+## 8. 交接
+
+换机器/换会话继续开发时，用 `HANDOVER.md` 里那段提示词即可重建上下文。
+
+## 9. License
 
 本仓库中自研代码采用 MIT 协议，见 `LICENSE`。
